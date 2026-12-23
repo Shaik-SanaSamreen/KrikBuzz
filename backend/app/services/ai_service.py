@@ -1,4 +1,6 @@
 import asyncio
+import logging
+import time
 import uuid
 from typing import Any
 
@@ -13,6 +15,9 @@ from app.models.match import Match
 from app.models.match_event import MatchEvent
 from app.services.scoring import calculate_run_rate, format_overs
 from app.websocket.manager import manager
+
+logger = logging.getLogger(__name__)
+_last_commentary_call_at: float = 0.0
 
 
 def _build_ball_prompt(ball: Ball) -> str:
@@ -54,7 +59,7 @@ async def _enrich_ball_commentary(
 
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
+        f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key.strip()}"
     )
 
     text = ""
@@ -71,6 +76,7 @@ async def _enrich_ball_commentary(
                 last_error = "Empty commentary returned by AI provider."
         except Exception as exc:
             last_error = f"{type(exc).__name__}: {exc}"[:500]
+            logger.warning("Gemini ball commentary attempt %d failed: %s", attempt + 1, type(exc).__name__)
             if attempt + 1 < max_attempts:
                 await asyncio.sleep(0.5)
 
@@ -100,14 +106,34 @@ async def _enrich_ball_commentary(
             await db.commit()
 
 
+def should_schedule_ball_commentary() -> bool:
+    """
+    Rate-gate background AI commentary so continuous demo simulation never
+    exhausts free-tier Gemini RPM quota needed for Fan Chat moderation and
+    Ask the Match.
+    """
+    global _last_commentary_call_at
+    settings = get_settings()
+    if not settings.gemini_api_key or not settings.gemini_api_key.strip():
+        return False
+    interval = max(0.0, settings.gemini_commentary_min_interval_seconds)
+    now = time.monotonic()
+    if interval > 0 and _last_commentary_call_at > 0 and (now - _last_commentary_call_at) < interval:
+        return False
+    return True
+
+
 def schedule_ball_commentary(
     ball_id: uuid.UUID,
     session_maker: async_sessionmaker[AsyncSession],
-) -> None:
+) -> bool:
     """Schedule non-blocking AI commentary generation after ball commit/broadcast."""
-    settings = get_settings()
-    if settings.gemini_api_key:
-        asyncio.create_task(_enrich_ball_commentary(ball_id, session_maker))
+    global _last_commentary_call_at
+    if not should_schedule_ball_commentary():
+        return False
+    _last_commentary_call_at = time.monotonic()
+    asyncio.create_task(_enrich_ball_commentary(ball_id, session_maker))
+    return True
 
 
 async def gather_match_facts(db: AsyncSession, match_id: str) -> dict[str, Any] | None:

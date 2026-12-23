@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import re
 from datetime import timedelta
 
@@ -9,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import utc_now
 from app.models.chat_message import ChatMessage
+
+logger = logging.getLogger(__name__)
 
 RATE_LIMIT_MAX_MESSAGES = 5
 RATE_LIMIT_WINDOW_SECONDS = 10
@@ -57,7 +61,8 @@ async def moderate_chat_message(text: str) -> None:
             )
 
     settings = get_settings()
-    if not settings.gemini_api_key:
+    api_key = (settings.gemini_api_key or "").strip()
+    if not api_key:
         return
 
     prompt = (
@@ -67,26 +72,46 @@ async def moderate_chat_message(text: str) -> None:
     )
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
+        f"{settings.gemini_model}:generateContent?key={api_key}"
     )
-    try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
-            resp = await client.post(
-                url,
-                json={"contents": [{"parts": [{"text": prompt}]}]},
+    verdict: str | None = None
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                resp = await client.post(
+                    url,
+                    json={"contents": [{"parts": [{"text": prompt}]}]},
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                verdict = (
+                    data["candidates"][0]["content"]["parts"][0]["text"]
+                    .strip()
+                    .upper()
+                )
+                break
+        except (httpx.HTTPError, KeyError, IndexError, TypeError) as exc:
+            last_exc = exc
+            status_code = (
+                exc.response.status_code
+                if isinstance(exc, httpx.HTTPStatusError)
+                else None
             )
-            resp.raise_for_status()
-            data = resp.json()
-            verdict = (
-                data["candidates"][0]["content"]["parts"][0]["text"]
-                .strip()
-                .upper()
+            logger.warning(
+                "Gemini moderation attempt %d failed (status=%s, error=%s)",
+                attempt + 1,
+                status_code,
+                type(exc).__name__,
             )
-    except (httpx.HTTPError, KeyError, IndexError, TypeError) as exc:
+            if attempt == 0:
+                await asyncio.sleep(0.5)
+
+    if verdict is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Moderation service temporarily unavailable. Please retry.",
-        ) from exc
+        ) from last_exc
 
     if "ABUSIVE" in verdict:
         raise HTTPException(

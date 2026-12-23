@@ -189,6 +189,12 @@ async def generate_next_ball(
                 innings, chosen, max_overs=max_overs
             )
 
+            want_ai_commentary = False
+            with contextlib.suppress(ImportError):
+                from app.services.ai_service import should_schedule_ball_commentary
+
+                want_ai_commentary = should_schedule_ball_commentary()
+
             ball = Ball(
                 match_id=match_id,
                 innings_id=innings.id,
@@ -202,7 +208,7 @@ async def generate_next_ball(
                 wicket_type=chosen.wicket_type,
                 is_legal=chosen.is_legal,
                 commentary=chosen.commentary,
-                commentary_status="pending" if get_settings().gemini_api_key else "skipped",
+                commentary_status="pending" if want_ai_commentary else "skipped",
             )
             db.add(ball)
 
@@ -260,7 +266,8 @@ async def generate_next_ball(
                 schedule_innings_summary,
             )
 
-            schedule_ball_commentary(ball.id, session_maker)
+            if want_ai_commentary:
+                schedule_ball_commentary(ball.id, session_maker)
             if innings_completed:
                 schedule_innings_summary(match_id, innings.id, session_maker)
 
