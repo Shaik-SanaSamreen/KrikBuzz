@@ -74,9 +74,23 @@ async def _enrich_ball_commentary(
                     last_error = None
                     break
                 last_error = "Empty commentary returned by AI provider."
+        except httpx.HTTPStatusError as exc:
+            last_error = f"HTTP {exc.response.status_code}"
+            logger.warning(
+                "Gemini ball commentary attempt %d failed: %s",
+                attempt + 1,
+                last_error,
+            )
+            if attempt + 1 < max_attempts:
+                await asyncio.sleep(0.5)
         except Exception as exc:
-            last_error = f"{type(exc).__name__}: {exc}"[:500]
-            logger.warning("Gemini ball commentary attempt %d failed: %s", attempt + 1, type(exc).__name__)
+            # Never persist raw exception text (may contain request URL with API key).
+            last_error = type(exc).__name__
+            logger.warning(
+                "Gemini ball commentary attempt %d failed: %s",
+                attempt + 1,
+                last_error,
+            )
             if attempt + 1 < max_attempts:
                 await asyncio.sleep(0.5)
 

@@ -27,8 +27,8 @@ class Settings(BaseSettings):
 
     # Optional external integrations (server-side only)
     gemini_api_key: str | None = None
-    gemini_model: str = "gemini-flash-lite-latest"
-    gemini_commentary_min_interval_seconds: float = 30.0
+    gemini_model: str = "gemini-3.1-flash-lite"
+    gemini_commentary_min_interval_seconds: float = 60.0
     redis_url: str | None = None
 
     # CORS

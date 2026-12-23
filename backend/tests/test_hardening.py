@@ -156,5 +156,5 @@ async def test_commentary_marks_failed_with_error_after_retries(
         res = await check_db.execute(select(Ball).where(Ball.id == ball_id))
         ball = res.scalar_one()
         assert ball.commentary_status == "failed"
-        assert "provider down" in (ball.commentary_error or "")
+        assert ball.commentary_error == "RuntimeError"
         assert ball.commentary == "Dot ball."

@@ -87,7 +87,6 @@ def serialize_ball(ball: Ball) -> dict[str, Any]:
         "is_legal": ball.is_legal,
         "commentary": ball.commentary,
         "commentary_status": ball.commentary_status,
-        "commentary_error": ball.commentary_error,
         "created_at": ball.created_at.isoformat(),
     }
 
