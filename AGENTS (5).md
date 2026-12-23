@@ -157,8 +157,11 @@ Keep the implementation simple and testable.
     `backend/alembic/versions/0001_initial_schema.py` (verified via
     `py_compile`, SQLAlchemy mapper configuration, Pydantic validation,
     and `alembic upgrade head --sql`).
--   [ ] Supabase project connection and credentials. User will configure
-    these later (needed before running live `alembic upgrade head`).
+-   [x] Supabase project connection and credentials. Configured in
+    ignored `backend/.env` (IPv4 Session pooler
+    `aws-0-eu-west-1.pooler.supabase.com:5432`, `?ssl=require`) and
+    verified live: `alembic upgrade head` applied `0001_initial_schema`
+    (all 8 tables created in `public`).
 -   [x] Authentication, match simulator, WebSocket delivery/replay,
     predictions, chat moderation, AI commentary, and Ask the Match
     implemented and verified against automated backend tests (`13 passed`)
@@ -167,8 +170,32 @@ Keep the implementation simple and testable.
     Phase 11 Voice Ask-the-Match & PWA manifest, and Phase 12 deploy
     configs (`Dockerfile`, `render.yaml`, `vercel.json`) + 50-client
     WebSocket load test implemented and verified (`15 passed`).
--   [ ] Live cloud deployment (Supabase `DATABASE_URL` + `alembic upgrade head`,
-    Render backend, Vercel frontend) pending user cloud credentials.
+-   [x] Live cloud deployment completed and API/CORS/WS verified:
+    -   Render backend: `https://krikbuzz-55wh.onrender.com`
+    -   Vercel frontend: `https://krik-buzz-one.vercel.app`
+    -   `FRONTEND_ORIGIN` configured on Render; CORS verified for Vercel
+        origin (`Access-Control-Allow-Origin` + credentials).
+    -   Gemini updated in commit `daf97f1` to configurable `GEMINI_MODEL`
+        (default `gemini-flash-lite-latest`, `12s` timeout) because
+        `gemini-2.0-flash` returned `404`; live moderation (`SAFE` pass,
+        `ABUSIVE` `422`) and grounded Ask the Match verified.
+-   [ ] Remaining follow-ups identified in live audit (2026-12-24):
+    -   Live 50-client WS load test exposed lock contention when 50
+        clients connect simultaneously over Render ↔ Supabase (holding
+        `manager.get_match_lock` during remote SQL replay stalled the
+        simulator for 23–42s; only 17/50 clients shared `seq 219`).
+    -   Steady-state live simulator cadence is `~4.6–5.0s` (exceeds
+        `<= 3s` requirement) because sleep runs *after* remote DB commit.
+    -   No frontend automated test files (`*.test.*` / `*.spec.*`).
+    -   No real-browser click-through yet (Chrome remote debugging
+        `DevToolsActivePort` not enabled); live bundle verified to embed
+        Render URL (`True`) and not `127.0.0.1:8001` (`False`).
+    -   Simulator uses in-process `asyncio.Lock` (no distributed
+        advisory/Redis lock for 2+ instances).
+    -   Admin account not yet provisioned on live Supabase DB.
+    -   `REDIS_URL` intentionally unset on single-instance Render.
+    -   AI commentary error/status/retry not persisted on `balls`.
+    -   Rotate Supabase DB password and Gemini API key shared in chat.
 
 **Important:** A prompt being issued is not proof that a phase is
 implemented. Only mark a task complete after inspecting the code and
@@ -610,10 +637,19 @@ Do not compromise mandatory features for bonus points.
 
 ### Phase 12 --- Deployment, contract testing, load testing and walkthrough
 
-**Status: Deployment configs, contract/50-client WS load test, and end-to-end workflow doc implemented (`tests/test_contract_and_load.py`: passed). Live cloud deploy pending user credentials.**
+**Status: Deployed live (Supabase + Render + Vercel). Contract, CORS, Gemini, and WS replay verified; live 50-client storm exposed lock-contention & cadence bottlenecks to fix.**
 
 - Added `backend/Dockerfile`, `backend/render.yaml`, `frontend/vercel.json`, and `docs/END_TO_END_WORKFLOW.md`.
-- Verified 50 concurrent WebSocket clients + 10-client reconnect replay (`min=194.52ms, mean=195.00ms, max=195.39ms`).
+- Local in-process 50-client WS load test + 10-client reconnect replay passed (`min=194.52ms, mean=195.00ms, max=195.39ms`).
+- **Live deployment verified (2026-12-24):**
+  - Supabase `eu-west-1` Session pooler migrated (`0001_initial_schema`).
+  - Render `https://krikbuzz-55wh.onrender.com`: `/api/health` `200`, `OPTIONS /api/matches/demo/ask` `200` (CORS), `/api/matches` `200`, `/api/matches/demo/ask` deterministic + Gemini `200`, `/ws?matchId=demo&since=0` replayed `seq` 1, 2, 3.
+  - Vercel `https://krik-buzz-one.vercel.app`: `200`, JS bundle `/assets/index-BozcfWY1.js` contains Render URL (`True`) and not `127.0.0.1:8001` (`False`).
+- **Live 50-client WS load test findings (2026-12-24):**
+  - 50/50 clients connected in `12.8s` with `0` listener errors.
+  - Only `17/50` clients received `seq 219` within the 9s window, and 5-client reconnect replay returned `[]` during the 7s wait because the simulator stalled behind `manager.get_match_lock("demo")` (`216→217` gap `42.1s`, `219→220` gap `23.7s`).
+  - Baseline steady-state interval between balls on Render ↔ Supabase was `4.6s–5.0s` (above the `<= 3s` target).
+  - Recommended fix: move DB replay outside `get_match_lock` (use bounded in-memory per-match ring buffer for atomic catch-up) and switch simulator loop sleep to `max(0.1, interval - elapsed)`.
 
 **Prompt:**
 
@@ -746,6 +782,12 @@ Work only on the approved phase. 7. Run and report verifiable checks. 8.
 Update this file with actual implementation status, test results,
 changed files and unresolved issues.
 
-**Current next action:** All implementation phases (0–12) are complete and
-locally verified. Configure Supabase `DATABASE_URL`, `JWT_SECRET`,
-`GEMINI_API_KEY`, and `REDIS_URL` in production hosting to deploy.
+**Current next action:** Live deployment is up on Supabase + Render +
+Vercel (`daf97f1`). Next recommended fixes from the live 50-client WS
+load test: (1) eliminate remote DB/network I/O inside
+`manager.get_match_lock` using an in-memory per-match ring buffer for
+atomic catch-up, (2) compensate simulator sleep for DB commit latency to
+hit `<= 3s` cadence, then re-run the live 50-client load test and
+complete a real-browser click-through on
+`https://krik-buzz-one.vercel.app/`. Rotate pasted Supabase/Gemini
+credentials afterwards.
