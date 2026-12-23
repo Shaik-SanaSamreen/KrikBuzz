@@ -17,6 +17,8 @@ class BallBase(BaseModel):
     wicket_type: str | None = Field(default=None, max_length=50)
     is_legal: bool = True
     commentary: str = Field(..., min_length=1)
+    commentary_status: str = Field(default="pending", max_length=20)
+    commentary_error: str | None = None
 
 
 class BallCreate(BallBase):

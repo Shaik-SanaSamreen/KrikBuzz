@@ -2,11 +2,13 @@ import asyncio
 import contextlib
 import random
 import time
+import zlib
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
 from app.models.ball import Ball
 from app.models.innings import Innings
@@ -84,6 +86,8 @@ def serialize_ball(ball: Ball) -> dict[str, Any]:
         "wicket_type": ball.wicket_type,
         "is_legal": ball.is_legal,
         "commentary": ball.commentary,
+        "commentary_status": ball.commentary_status,
+        "commentary_error": ball.commentary_error,
         "created_at": ball.created_at.isoformat(),
     }
 
@@ -107,22 +111,49 @@ def serialize_scoreboard(match: Match, innings: Innings) -> dict[str, Any]:
     }
 
 
+def _match_advisory_lock_key(match_id: str) -> int:
+    """Return a deterministic positive 32-bit key for PostgreSQL advisory locking."""
+    return zlib.crc32(f"krikbuzz:sim:{match_id}".encode("utf-8")) & 0x7FFFFFFF
+
+
+async def _acquire_distributed_ball_lock(db: AsyncSession, match_id: str, *, try_only: bool) -> bool:
+    """
+    Acquire a transaction-scoped PostgreSQL advisory lock so at most one backend
+    instance generates a delivery for a match at a time across replicas.
+    Automatically released on COMMIT/ROLLBACK/disconnect; no-op on SQLite tests.
+    """
+    bind = db.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return True
+    lock_key = _match_advisory_lock_key(match_id)
+    if try_only:
+        res = await db.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": lock_key})
+        return bool(res.scalar_one())
+    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
+    return True
+
+
 async def generate_next_ball(
     match_id: str,
     session_maker: async_sessionmaker[AsyncSession] = AsyncSessionLocal,
     outcome: DeliveryOutcome | None = None,
     *,
     max_overs: int = 20,
-) -> dict[str, Any]:
+    try_leader_lock: bool = False,
+) -> dict[str, Any] | None:
     """
     Transactionally persist the next delivery for a match and broadcast it
-    only after the database commit succeeds.
+    only after the database commit succeeds. When try_leader_lock=True, returns
+    None immediately if another replica holds the PostgreSQL advisory lock.
     """
     chosen = outcome or pick_simulated_outcome()
     lock = manager.get_match_lock(match_id)
 
     async with lock:
         async with session_maker() as db:
+            if not await _acquire_distributed_ball_lock(db, match_id, try_only=try_leader_lock):
+                return None
+
             match_res = await db.execute(select(Match).where(Match.id == match_id))
             match = match_res.scalar_one_or_none()
             if match is None:
@@ -171,6 +202,7 @@ async def generate_next_ball(
                 wicket_type=chosen.wicket_type,
                 is_legal=chosen.is_legal,
                 commentary=chosen.commentary,
+                commentary_status="pending" if get_settings().gemini_api_key else "skipped",
             )
             db.add(ball)
 
@@ -272,7 +304,7 @@ class DemoSimulatorController:
         while not self._stop_event.is_set():
             started = time.monotonic()
             try:
-                await generate_next_ball(DEMO_MATCH_ID)
+                await generate_next_ball(DEMO_MATCH_ID, try_leader_lock=True)
             except asyncio.CancelledError:
                 raise
             except Exception:

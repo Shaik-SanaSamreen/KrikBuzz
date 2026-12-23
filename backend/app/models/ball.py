@@ -38,6 +38,10 @@ class Ball(Base):
         CheckConstraint("batsman_runs >= 0", name="batsman_runs_non_negative"),
         CheckConstraint("extra_runs >= 0", name="extra_runs_non_negative"),
         CheckConstraint("total_runs >= 0", name="total_runs_non_negative"),
+        CheckConstraint(
+            "commentary_status IN ('pending', 'completed', 'failed', 'skipped')",
+            name="commentary_status_valid",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -66,6 +70,13 @@ class Ball(Base):
     wicket_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     is_legal: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     commentary: Mapped[str] = mapped_column(Text, nullable=False)
+    commentary_status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="pending",
+        server_default="pending",
+    )
+    commentary_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

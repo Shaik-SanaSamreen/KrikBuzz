@@ -92,7 +92,7 @@ export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
       setError(
         extractApiError(
           err,
-          'AI match assistant is not available yet. Backend AI endpoint will be connected in a later phase.',
+          'AI match assistant is temporarily unavailable. Please retry.',
         ),
       )
     } finally {

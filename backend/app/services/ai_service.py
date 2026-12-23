@@ -29,15 +29,24 @@ def _build_ball_prompt(ball: Ball) -> str:
 async def _enrich_ball_commentary(
     ball_id: uuid.UUID,
     session_maker: async_sessionmaker[AsyncSession],
+    *,
+    max_attempts: int = 2,
 ) -> None:
     settings = get_settings()
     if not settings.gemini_api_key:
+        async with session_maker() as db:
+            result = await db.execute(select(Ball).where(Ball.id == ball_id))
+            ball = result.scalar_one_or_none()
+            if ball is not None and ball.commentary_status == "pending":
+                ball.commentary_status = "skipped"
+                ball.commentary_error = None
+                await db.commit()
         return
 
     async with session_maker() as db:
         result = await db.execute(select(Ball).where(Ball.id == ball_id))
         ball = result.scalar_one_or_none()
-        if ball is None:
+        if ball is None or ball.commentary_status == "completed":
             return
         prompt = _build_ball_prompt(ball)
         match_id = ball.match_id
@@ -47,22 +56,33 @@ async def _enrich_ball_commentary(
         "https://generativelanguage.googleapis.com/v1beta/models/"
         f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
     )
-    try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
-            resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
-            resp.raise_for_status()
-            text = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-    except Exception:
-        return
 
-    if not text:
-        return
+    text = ""
+    last_error: str | None = None
+    for attempt in range(max(1, max_attempts)):
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
+                resp.raise_for_status()
+                text = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+                if text:
+                    last_error = None
+                    break
+                last_error = "Empty commentary returned by AI provider."
+        except Exception as exc:
+            last_error = f"{type(exc).__name__}: {exc}"[:500]
+            if attempt + 1 < max_attempts:
+                await asyncio.sleep(0.5)
 
     async with session_maker() as db:
         result = await db.execute(select(Ball).where(Ball.id == ball_id))
         ball = result.scalar_one_or_none()
-        if ball is not None:
+        if ball is None or ball.commentary_status == "completed":
+            return
+        if text:
             ball.commentary = text
+            ball.commentary_status = "completed"
+            ball.commentary_error = None
             await db.commit()
             manager.broadcast_to_match(
                 match_id,
@@ -71,8 +91,13 @@ async def _enrich_ball_commentary(
                     "ball_id": str(ball_id),
                     "seq": seq,
                     "commentary": text,
+                    "commentary_status": "completed",
                 },
             )
+        else:
+            ball.commentary_status = "failed"
+            ball.commentary_error = last_error or "Unknown commentary generation error."
+            await db.commit()
 
 
 def schedule_ball_commentary(

@@ -222,14 +222,14 @@ export function MatchCentre({ match, loading, error, onRetry }: MatchCentreProps
                     const ball = match.currentOverBalls[idx]
                     return ball ? (
                       <span
-                        key={ball.ballNumber}
+                        key={`ball-${idx}-${ball.ballNumber}`}
                         className={`flex h-7 min-w-7 items-center justify-center rounded-full border px-1.5 font-mono text-xs font-bold ${getBallBadgeStyle(ball.type)}`}
                       >
                         {ball.label}
                       </span>
                     ) : (
                       <span
-                        key={idx}
+                        key={`empty-${idx}`}
                         className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-800 bg-slate-900/70 font-mono text-xs text-slate-600"
                       >
                         •

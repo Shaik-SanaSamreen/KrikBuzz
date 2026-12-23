@@ -192,16 +192,27 @@ Keep the implementation simple and testable.
         (`0` errors, `50/50` ordered/gap-free/duplicate-free across
         `seq 331–339`, live spread `< 1s`, `5/5` reconnect replay
         `[340..345]` `ordered_no_gap=True`).
--   [ ] Optional / remaining follow-ups (2026-12-24):
-    -   No frontend automated test files (`*.test.*` / `*.spec.*`).
-    -   No real-browser click-through yet (Chrome remote debugging
-        `DevToolsActivePort` not enabled); live bundle verified to embed
-        Render URL (`True`) and not `127.0.0.1:8001` (`False`).
-    -   Simulator uses in-process `asyncio.Lock` (no distributed
-        advisory/Redis lock for 2+ instances).
-    -   Admin account not yet provisioned on live Supabase DB.
+-   [x] Medium & small hardening items completed and verified (2026-12-24):
+    -   PostgreSQL transaction-scoped advisory lock
+        (`pg_try_advisory_xact_lock` / `pg_advisory_xact_lock`) added in
+        `backend/app/services/simulator.py` (with SQLite no-op fallback).
+    -   Ball commentary status/error/retry tracking added:
+        `commentary_status` (`pending|completed|failed|skipped`) +
+        `commentary_error` on `Ball`, Alembic migration
+        `0002_ball_commentary_status` applied live to Supabase, and
+        idempotent 2-attempt retry in `ai_service.py`.
+    -   Backend pytest suite: **`21 passed, 2 warnings`**.
+    -   Frontend Vitest + React Testing Library suite added (`npm test`):
+        **`5 test files passed, 12 tests passed`** (caught & fixed a
+        duplicate React `key` in `MatchCentre.tsx` and stale fallback
+        error text in `AskMatchPanel.tsx`). `npm run lint`: `0 errors`;
+        `npm run build`: passed.
+-   [ ] Remaining tiny / ops items (2026-12-24):
+    -   Real-browser click-through on `https://krik-buzz-one.vercel.app/`
+        (Chrome remote debugging `DevToolsActivePort` not enabled).
+    -   Admin account provisioning on live Supabase DB (only if demoing
+        `POST /api/matches/{id}/simulate`).
     -   `REDIS_URL` intentionally unset on single-instance Render.
-    -   AI commentary error/status/retry not persisted on `balls`.
     -   Rotate Supabase DB password and Gemini API key shared in chat.
 
 **Important:** A prompt being issued is not proof that a phase is
@@ -791,10 +802,10 @@ Work only on the approved phase. 7. Run and report verifiable checks. 8.
 Update this file with actual implementation status, test results,
 changed files and unresolved issues.
 
-**Current next action:** Live deployment (`e592173`) is up and passing
-live contract, CORS, Gemini, 2.5s simulator cadence, 50-client WS
-fan-out, and 5-client reconnect replay checks. Remaining optional
-items: real-browser UI click-through on
-`https://krik-buzz-one.vercel.app/`, frontend automated tests,
-distributed simulator lock (for 2+ instances), admin account
-provisioning on Supabase, and rotating pasted Supabase/Gemini secrets.
+**Current next action:** All implementation, hardening, live deployment,
+automated backend (`21 passed`) + frontend (`12 passed`) tests, and live
+50-client WS load test are complete and verified. Only tiny ops/manual
+items remain: real-browser click-through on
+`https://krik-buzz-one.vercel.app/`, optional admin account provisioning
+on Supabase, optional Redis on multi-instance scale, and rotating the
+Supabase/Gemini credentials shared in chat.
