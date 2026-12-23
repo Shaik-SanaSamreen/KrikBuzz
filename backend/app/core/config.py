@@ -27,6 +27,7 @@ class Settings(BaseSettings):
 
     # Optional external integrations (server-side only)
     gemini_api_key: str | None = None
+    gemini_model: str = "gemini-flash-lite-latest"
     redis_url: str | None = None
 
     # CORS

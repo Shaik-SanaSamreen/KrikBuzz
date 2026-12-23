@@ -67,10 +67,10 @@ async def moderate_chat_message(text: str) -> None:
     )
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.0-flash:generateContent?key={settings.gemini_api_key}"
+        f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
     )
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=12.0) as client:
             resp = await client.post(
                 url,
                 json={"contents": [{"parts": [{"text": prompt}]}]},

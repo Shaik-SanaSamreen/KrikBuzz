@@ -45,10 +45,10 @@ async def _enrich_ball_commentary(
 
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.0-flash:generateContent?key={settings.gemini_api_key}"
+        f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
     )
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=12.0) as client:
             resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
             resp.raise_for_status()
             text = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
@@ -190,10 +190,10 @@ async def answer_match_question(db: AsyncSession, match_id: str, question: str) 
         )
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-2.0-flash:generateContent?key={settings.gemini_api_key}"
+            f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
         )
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with httpx.AsyncClient(timeout=12.0) as client:
                 resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
                 resp.raise_for_status()
                 return resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
@@ -247,10 +247,10 @@ async def generate_innings_summary(
             )
             url = (
                 "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"gemini-2.0-flash:generateContent?key={settings.gemini_api_key}"
+                f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
             )
             try:
-                async with httpx.AsyncClient(timeout=5.0) as client:
+                async with httpx.AsyncClient(timeout=12.0) as client:
                     resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
                     resp.raise_for_status()
                     raw = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
