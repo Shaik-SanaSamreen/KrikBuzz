@@ -52,13 +52,51 @@ async def match_websocket(
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Match not found.")
             return
 
+        inn_res = await db.execute(
+            select(Innings).where(
+                Innings.match_id == matchId,
+                Innings.innings_number == match.current_innings,
+            )
+        )
+        innings = inn_res.scalar_one_or_none()
+        scoreboard = serialize_scoreboard(match, innings) if innings else None
+
+        balls_res = await db.execute(
+            select(Ball)
+            .where(Ball.match_id == matchId, Ball.seq > since)
+            .order_by(Ball.seq.asc())
+        )
+        missed_balls = balls_res.scalars().all()
+
     await websocket.accept()
 
     sub = None
     try:
-        # Hold per-match lock across DB replay query + client registration so no ball
-        # committed concurrently can be missed or delivered out of order.
-        async with manager.get_match_lock(matchId):
+        # Replay outside the per-match lock so concurrent client connects do not
+        # serialize remote DB queries or stall the ball simulator.
+        last_replayed_seq = since
+        for ball in missed_balls:
+            await websocket.send_json(
+                {
+                    "type": "ball",
+                    "seq": ball.seq,
+                    "ball": serialize_ball(ball),
+                    "scoreboard": scoreboard,
+                }
+            )
+            last_replayed_seq = ball.seq
+
+        # Hold the per-match lock only for sub-millisecond in-memory catch-up
+        # from the ring buffer + subscription registration (zero DB/WAN I/O).
+        for _ in range(3):
+            async with manager.get_match_lock(matchId):
+                sub = manager.try_register_client_with_catchup(
+                    websocket, matchId, last_replayed_seq
+                )
+            if sub is not None:
+                break
+
+            # Extremely rare fallback: >256 balls committed during replay
             async with AsyncSessionLocal() as db:
                 match_res = await db.execute(select(Match).where(Match.id == matchId))
                 match = match_res.scalar_one()
@@ -70,16 +108,14 @@ async def match_websocket(
                 )
                 innings = inn_res.scalar_one_or_none()
                 scoreboard = serialize_scoreboard(match, innings) if innings else None
-
                 balls_res = await db.execute(
                     select(Ball)
-                    .where(Ball.match_id == matchId, Ball.seq > since)
+                    .where(Ball.match_id == matchId, Ball.seq > last_replayed_seq)
                     .order_by(Ball.seq.asc())
                 )
-                missed_balls = balls_res.scalars().all()
+                extra_balls = balls_res.scalars().all()
 
-            last_replayed_seq = since
-            for ball in missed_balls:
+            for ball in extra_balls:
                 await websocket.send_json(
                     {
                         "type": "ball",
@@ -90,7 +126,9 @@ async def match_websocket(
                 )
                 last_replayed_seq = ball.seq
 
-            sub = await manager.register_client(websocket, matchId, last_replayed_seq)
+        if sub is None:
+            await websocket.close(code=status.WS_1013_TRY_AGAIN_LATER, reason="Replay busy, reconnect.")
+            return
 
         # Keep connection open and respond to client heartbeats
         while True:

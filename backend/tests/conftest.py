@@ -36,8 +36,14 @@ async def test_session_maker():
         autocommit=False,
     )
     try:
+        from app.websocket.manager import manager
+
+        manager._recent_balls.clear()
         yield session_maker
     finally:
+        from app.websocket.manager import manager
+
+        manager._recent_balls.clear()
         await engine.dispose()
 
 

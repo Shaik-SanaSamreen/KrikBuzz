@@ -1,9 +1,12 @@
 import asyncio
 import contextlib
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 from fastapi import WebSocket
+
+RECENT_BALL_BUFFER_SIZE = 256
 
 
 @dataclass(eq=False)
@@ -26,6 +29,7 @@ class MatchConnectionManager:
     def __init__(self) -> None:
         self._match_locks: dict[str, asyncio.Lock] = {}
         self._clients: dict[str, set[ClientSubscription]] = {}
+        self._recent_balls: dict[str, deque[dict[str, Any]]] = {}
         self._publish_hook: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None
 
     def set_publish_hook(
@@ -57,6 +61,42 @@ class MatchConnectionManager:
         sub.sender_task = asyncio.create_task(self._client_sender_loop(sub))
         return sub
 
+    def try_register_client_with_catchup(
+        self,
+        websocket: WebSocket,
+        match_id: str,
+        last_replayed_seq: int,
+    ) -> ClientSubscription | None:
+        """
+        Register a client without awaiting I/O inside the per-match lock.
+        If newer committed balls entered the ring buffer during DB replay,
+        enqueue them onto the client's isolated queue before attaching it to
+        live fan-out. Returns None if the ring buffer evicted a gap so the
+        caller can catch up from the DB outside the lock.
+        """
+        buf = self._recent_balls.get(match_id)
+        missed: list[dict[str, Any]] = []
+        if buf:
+            earliest_seq = int(buf[0].get("seq", 0))
+            if earliest_seq > last_replayed_seq + 1:
+                return None
+            missed = sorted(
+                (p for p in buf if int(p.get("seq", 0)) > last_replayed_seq),
+                key=lambda p: int(p.get("seq", 0)),
+            )
+
+        sub = ClientSubscription(
+            websocket=websocket,
+            match_id=match_id,
+            last_sent_seq=last_replayed_seq,
+        )
+        for payload in missed:
+            with contextlib.suppress(asyncio.QueueFull):
+                sub.queue.put_nowait(payload)
+        self._clients.setdefault(match_id, set()).add(sub)
+        sub.sender_task = asyncio.create_task(self._client_sender_loop(sub))
+        return sub
+
     async def unregister_client(self, sub: ClientSubscription) -> None:
         """Remove client subscription and cancel its sender task."""
         clients = self._clients.get(sub.match_id)
@@ -84,7 +124,15 @@ class MatchConnectionManager:
             pass
 
     def dispatch_local(self, match_id: str, payload: dict[str, Any]) -> None:
-        """Enqueue an event to locally connected subscribers of a match."""
+        """Record committed ball events in the ring buffer and enqueue to local subscribers."""
+        if payload.get("type") == "ball":
+            seq = payload.get("seq")
+            if isinstance(seq, int):
+                buf = self._recent_balls.setdefault(
+                    match_id, deque(maxlen=RECENT_BALL_BUFFER_SIZE)
+                )
+                if not buf or seq > int(buf[-1].get("seq", 0)):
+                    buf.append(payload)
         clients = list(self._clients.get(match_id, ()))
         for sub in clients:
             try:

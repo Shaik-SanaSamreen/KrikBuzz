@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import random
+import time
 from typing import Any
 
 from sqlalchemy import func, select
@@ -269,6 +270,7 @@ class DemoSimulatorController:
 
     async def _run_loop(self) -> None:
         while not self._stop_event.is_set():
+            started = time.monotonic()
             try:
                 await generate_next_ball(DEMO_MATCH_ID)
             except asyncio.CancelledError:
@@ -276,8 +278,9 @@ class DemoSimulatorController:
             except Exception:
                 # Keep simulator alive across transient DB errors
                 pass
+            remaining = max(0.1, self.interval_seconds - (time.monotonic() - started))
             try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=self.interval_seconds)
+                await asyncio.wait_for(self._stop_event.wait(), timeout=remaining)
             except asyncio.TimeoutError:
                 continue
 
