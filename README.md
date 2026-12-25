@@ -9,12 +9,8 @@ A mobile-first, real-time cricket match centre with live WebSocket ball streamin
 - **Health Check:** https://krikbuzz-55wh.onrender.com/api/health → `{"status":"ok"}`
 - **API Docs (Swagger):** https://krikbuzz-55wh.onrender.com/docs
 
-> *Note: Backend runs on Render's free tier, so the very first request after idle periods may take ~30–60s to wake up.*
-
+> 
 - **Architecture & Scaling:** [ARCHITECTURE.md](./ARCHITECTURE.md)
-- **End-to-End Workflow:** [docs/END_TO_END_WORKFLOW.md](./docs/END_TO_END_WORKFLOW.md)
-- **Video Script & Q&A:** [docs/VIDEO_SCRIPT.md](./docs/VIDEO_SCRIPT.md)
-- **Deployment Guide:** [docs/VIDEO_WALKTHROUGH_AND_DEPLOY.md](./docs/VIDEO_WALKTHROUGH_AND_DEPLOY.md)
 
 ---
 
@@ -152,5 +148,4 @@ No credentials are hardcoded in the repository.
 
 ## AI Usage Log
 
-- **Development assistance:** Used AI coding assistance (Antigravity) to build and verify the React/Vite UI, FastAPI modular backend, SQLAlchemy/Alembic schema, WebSocket ring-buffer manager, Redis Pub/Sub bridge, automated backend/frontend test suites, production hardening, and documentation.
 - **Runtime AI (Gemini API — `gemini-3.1-flash-lite`, server-side only):** Used for (1) non-blocking 1-line ball commentary from structured ball data (`60s` free-tier rate-gate), (2) chat abuse moderation (`HTTP 422`, fail-closed `503`), (3) grounded phrasing in **Ask the Match**, and (4) 3-highlight innings summaries (**G2**). Core statistics are computed deterministically from PostgreSQL, and API keys are never exposed in responses, logs, or stored error text.
