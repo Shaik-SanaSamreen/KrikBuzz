@@ -1,13 +1,28 @@
 # Krikbuzz Live
 
-A mobile-first, real-time cricket match centre with AI commentary, over predictions, moderated fan chat, and grounded **"Ask the Match"** Q&A.
+A mobile-first, real-time cricket match centre with live WebSocket ball streaming, over predictions, moderated fan chat, grounded **"Ask the Match"** AI Q&A, Redis Pub/Sub scaling, and offline PWA support.
 
-- **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4, React Router, Axios, Lucide React, PWA Service Worker (`frontend/public/sw.js`)
-- **Backend:** Python 3.13, FastAPI, SQLAlchemy 2.0 async, `asyncpg`, Alembic, native WebSockets, PyJWT, `bcrypt`, optional Redis Pub/Sub & Gemini API
-- **Architecture & Trade-Offs:** See [ARCHITECTURE.md](./ARCHITECTURE.md)
-- **End-to-End Workflow:** See [docs/END_TO_END_WORKFLOW.md](./docs/END_TO_END_WORKFLOW.md)
-- **Video Walkthrough Script & Q&A:** See [docs/VIDEO_SCRIPT.md](./docs/VIDEO_SCRIPT.md)
-- **Deployment Guide:** See [docs/VIDEO_WALKTHROUGH_AND_DEPLOY.md](./docs/VIDEO_WALKTHROUGH_AND_DEPLOY.md)
+## Live Demo
+
+- **Frontend (Vercel):** https://krik-buzz-one.vercel.app/
+- **Backend API (Render):** https://krikbuzz-55wh.onrender.com/
+- **Health Check:** https://krikbuzz-55wh.onrender.com/api/health → `{"status":"ok"}`
+- **API Docs (Swagger):** https://krikbuzz-55wh.onrender.com/docs
+
+> *Note: Backend runs on Render's free tier, so the very first request after idle periods may take ~30–60s to wake up.*
+
+- **Architecture & Scaling:** [ARCHITECTURE.md](./ARCHITECTURE.md)
+- **End-to-End Workflow:** [docs/END_TO_END_WORKFLOW.md](./docs/END_TO_END_WORKFLOW.md)
+- **Video Script & Q&A:** [docs/VIDEO_SCRIPT.md](./docs/VIDEO_SCRIPT.md)
+- **Deployment Guide:** [docs/VIDEO_WALKTHROUGH_AND_DEPLOY.md](./docs/VIDEO_WALKTHROUGH_AND_DEPLOY.md)
+
+---
+
+## Tech Stack
+
+- **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4, React Router, Axios, Lucide React, Vitest + React Testing Library, PWA Service Worker (`frontend/public/sw.js`)
+- **Backend:** Python, FastAPI, Uvicorn, SQLAlchemy 2.0 async, `asyncpg`, Alembic (`0001_initial_schema` → `0002_ball_commentary_status`), native WebSockets, PyJWT, `bcrypt`
+- **Data & Scaling:** PostgreSQL (Supabase IPv4 Session pooler), Redis Pub/Sub (Render Key Value), Gemini API (`gemini-3.1-flash-lite`, server-side only)
 
 ---
 
@@ -15,33 +30,48 @@ A mobile-first, real-time cricket match centre with AI commentary, over predicti
 
 | Requirement | Status | Notes |
 |---|---|---|
-| **M1** Auth & server-enforced roles (`fan`/`admin`) | Done | `bcrypt` + PyJWT; public signup always creates `fan`; `/simulate` is admin-only |
-| **M2** Sequenced live feed & exact scorecard | Done | `demo` match loops at `2.5s`/ball; legal-ball overs math; `uq_balls_match_seq` |
-| **M3** Realtime WS fan-out `< 1s` & replay | Done | Atomic per-match lock replay-to-live handoff; **50-client test: `24.35–25.16ms`** |
-| **M4** Predictions & live leaderboard | Done | `0-5`, `6-10`, `11+`, server over lock, unique per fan/over, idempotent `10/3/0` scoring |
-| **M5** Fan chat, rate limit & moderation | Done | Rolling `5 / 10s` (`429`), abuse blocking (`422`), WS `chat` broadcast |
-| **M6** Grounded AI commentary & Ask the Match | Done | Non-blocking async commentary; DB-first Q&A with refusal for unsupported questions |
-| **M7** Responsive UI, states & accessibility | Done | Mobile/desktop layout, loading/empty/error states, ARIA labels & keyboard focus |
-| **G1** Multi-instance WS scaling (Redis Pub/Sub) | Done | `RedisPubSubBridge` with `origin_instance` deduplication & graceful fallback |
+| **M1** Auth & server-enforced roles (`fan`/`admin`) | Done | `bcrypt` + PyJWT; public signup always creates `fan`; `/simulate` is admin-only (`403` for fans) |
+| **M2** Sequenced live feed & exact scorecard | Done | Always-live `demo` match loops at **`~2.50s`/ball** (`≤ 3s`); legal-ball overs math; `uq_balls_match_seq` |
+| **M3** Realtime WS fan-out `< 1s` & replay | Done | DB replay outside lock + **256-ball in-memory ring-buffer** atomic catch-up; **live 50-client Render test: 50/50 ordered, `< 1s` spread** |
+| **M4** Predictions & live leaderboard | Done | `0-5`, `6-10`, `11+`, server-enforced over lock, unique DB constraint, idempotent `10/3/0` scoring |
+| **M5** Fan chat, rate limit & moderation | Done | Realtime WS `chat` broadcast, rolling `5 / 10s` DB rate limit (`429`), Gemini moderation (`422` abusive, fail-closed `503`) |
+| **M6** Grounded AI commentary & Ask the Match | Done | Non-blocking async commentary with `commentary_status`/retry tracking (`60s` rate-gate protects free-tier quota; configurable to `0`); DB-first Q&A refusing unsupported/player-name questions |
+| **M7** Responsive UI, states & accessibility | Done | Mobile-first layout, loading/empty/error states, ARIA labels/roles, keyboard focus |
+| **G1** Multi-instance WS scaling (Redis Pub/Sub) | Done | `RedisPubSubBridge` (Render Key Value, `origin_instance` dedup) + `pg_try_advisory_xact_lock` distributed simulator lock |
 | **G2** AI innings summary (3 highlights) | Done | Triggered async on innings end; stored in `match_events` & broadcast via WS |
 | **Bonus** Voice "Ask the Match" | Done | Web Speech API mic input in `AskMatchPanel` |
-| **Bonus** Offline Scorecard PWA | Done | `manifest.webmanifest`, `sw.js` Service Worker, `localStorage` snapshot cache |
-| **Bonus** Wicket Push Alerts | Done | Browser `Notification` API toggle firing on live `wicket: true` deliveries |
+| **Bonus** Offline Scorecard PWA | Done | `manifest.webmanifest`, `sw.js` Service Worker, `localStorage` snapshot cache (`OFFLINE_SNAPSHOT_KEY`) |
+| **Bonus** Wicket Alerts | Done | Browser `Notification` API toggle firing on live `wicket: true` deliveries (in-tab alerts) |
+
+---
+
+## Verified Live Production Benchmarks (Render ↔ Supabase)
+
+After eliminating DB/WAN I/O inside `manager.get_match_lock` (commit `e592173`):
+
+| Metric | Result |
+|---|---|
+| Steady-state simulator cadence | **`2.41s–2.88s` (~`2.50s`/ball)** *(down from `4.6s–5.0s`)* |
+| 50-client WS delivery (`seq 331–339`) | **`50 / 50` clients**, **`0` errors**, **`50 / 50` ordered / gap-free / duplicate-free** |
+| Live 50-client fan-out spread | Catch-up `331–336`: `mean=5.9ms, max=8.4ms` · live `337`: `max=33.6ms` · `338`: `p95=484.1ms, max=863.0ms` · `339`: `max=912.7ms` *(all `< 1s`)* |
+| 5-client reconnect replay (7s disconnect) | **`5 / 5`** received `[340, 341, 342, 343, 344, 345]` (`ordered_no_gap=True`) |
 
 ---
 
 ## Environment Configuration (`.env.example`)
 
-Copy templates and fill in your own credentials (never commit real `.env` or `.env.local` files):
+Copy templates and fill in your own credentials (never commit `.env` or `.env.local`):
 
 - **Backend:** [backend/.env.example](./backend/.env.example)
-  - `DATABASE_URL` (`postgresql+asyncpg://...` for PostgreSQL / Supabase)
+  - `DATABASE_URL` (`postgresql+asyncpg://...` for PostgreSQL / Supabase Session pooler)
   - `JWT_SECRET` (32+ char random string)
   - `JWT_ALGORITHM=HS256`
   - `JWT_ACCESS_TOKEN_EXPIRE_MINUTES=60`
   - `GEMINI_API_KEY` (optional, server-side only)
-  - `REDIS_URL` (optional, for multi-instance Pub/Sub)
-  - `FRONTEND_ORIGIN=http://127.0.0.1:5173`
+  - `GEMINI_MODEL` (optional, defaults to `gemini-3.1-flash-lite`)
+  - `GEMINI_COMMENTARY_MIN_INTERVAL_SECONDS` (optional, defaults to `60`; set `0` on paid keys)
+  - `REDIS_URL` (optional, Render Key Value / Upstash `rediss://` for multi-instance Pub/Sub)
+  - `FRONTEND_ORIGIN` (e.g. `http://127.0.0.1:5173` locally or `https://krik-buzz-one.vercel.app` in production)
 - **Frontend:** [frontend/.env.example](./frontend/.env.example)
   - `VITE_API_BASE_URL=http://127.0.0.1:8001`
 
@@ -105,14 +135,15 @@ No credentials are hardcoded in the repository.
 
 ## Verification
 
-- **Backend tests** (`16 passed` including 50-client WS load test, reconnect replay, Redis Pub/Sub, G2 innings summary, moderation `422`, rate limit `429`):
+- **Backend tests (`21 passed`):** auth/RBAC, scoring, simulator + PostgreSQL advisory lock, WS replay + 50-client local load test, predictions/leaderboard, chat `422`/`429`, grounded AI + commentary status/retries/redaction, G2 innings summary, Redis Pub/Sub:
   ```powershell
   cd backend
   .\.venv\Scripts\pytest.exe -v
   ```
-- **Frontend lint & build** (`0 errors`):
+- **Frontend tests (`5 files / 12 passed`), lint (`0 errors`), & build:**
   ```powershell
   cd frontend
+  npm test
   npm run lint
   npm run build
   ```
@@ -121,5 +152,5 @@ No credentials are hardcoded in the repository.
 
 ## AI Usage Log
 
-- **Development assistance:** Used AI coding assistance (Antigravity) to scaffold the React/Vite UI, FastAPI modular backend, SQLAlchemy/Alembic schema, WebSocket manager, Redis Pub/Sub bridge, automated tests, and documentation. Every test suite and production build was executed locally and verified before committing.
-- **Runtime AI (Gemini API, server-side only):** Used optionally for (1) non-blocking 1-line ball commentary from structured ball data, (2) chat abuse moderation (`HTTP 422`, fail-closed `503`), (3) grounded phrasing in **Ask the Match**, and (4) 3-highlight innings summaries (**G2**). Core statistics are always computed deterministically from PostgreSQL.
+- **Development assistance:** Used AI coding assistance (Antigravity) to build and verify the React/Vite UI, FastAPI modular backend, SQLAlchemy/Alembic schema, WebSocket ring-buffer manager, Redis Pub/Sub bridge, automated backend/frontend test suites, production hardening, and documentation.
+- **Runtime AI (Gemini API — `gemini-3.1-flash-lite`, server-side only):** Used for (1) non-blocking 1-line ball commentary from structured ball data (`60s` free-tier rate-gate), (2) chat abuse moderation (`HTTP 422`, fail-closed `503`), (3) grounded phrasing in **Ask the Match**, and (4) 3-highlight innings summaries (**G2**). Core statistics are computed deterministically from PostgreSQL, and API keys are never exposed in responses, logs, or stored error text.
