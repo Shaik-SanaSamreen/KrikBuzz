@@ -57,6 +57,6 @@ app.include_router(api_router, prefix="/api")
 app.include_router(ws_router)
 
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 async def root() -> dict[str, str]:
     return {"name": settings.app_name, "status": "running"}
